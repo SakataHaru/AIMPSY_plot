@@ -1,6 +1,6 @@
 # FIGURE 2D PANEL --------------------------------------------------------------
 
-make_fig2_d <- function(data, primary_2050) {
+make_fig2_d <- function(data, primary_2050, conversion_x = 2, contiguous_conversion = FALSE) {
   assert_panel_data(data)
   assert_primary_data(primary_2050)
   scenario_lookup <- scenario_crosswalk(data)
@@ -245,12 +245,21 @@ make_fig2_d <- function(data, primary_2050) {
       )
     )
 
-  # Reserve the direct-H2 band at both conversion positions. These are layout
-  # spacers only: the existing direct-use ribbon remains the visible flow.
-  direct_h2_spacers <- tidyr::crossing(
-    audit %>% dplyr::select("ScenarioKey", NodeValue = "H2Demand"),
-    X = c(2, 3)
-  ) %>%
+  # Reserve space for ribbons that go past a conversion without entering it.
+  spacer_heights <- tidyr::crossing(
+    audit %>% dplyr::select("ScenarioKey", NodeValue = "H2Demand"), X = c(2, 3)
+  )
+  if (contiguous_conversion) {
+    # At the first conversion, keep the production bypass below the conversion blocks.
+    production_bypass <- links %>%
+      dplyr::filter(.data$Source == "H2 production", .data$TargetX > 2) %>%
+      dplyr::group_by(.data$ScenarioKey) %>%
+      dplyr::summarise(NodeValue = sum(.data$Value), X = 2, .groups = "drop")
+    spacer_heights <- dplyr::bind_rows(
+      production_bypass, spacer_heights %>% dplyr::filter(.data$X == 3)
+    )
+  }
+  spacers <- spacer_heights %>%
     dplyr::filter(.data$NodeValue > flow_tolerance) %>%
     dplyr::mutate(
       Node = paste0("Direct H2 spacer ", .data$X),
@@ -263,12 +272,11 @@ make_fig2_d <- function(data, primary_2050) {
       NodeCategory = "Hydrogen"
     )
 
-  nodes <- dplyr::bind_rows(nodes, direct_h2_spacers) %>%
+  nodes <- dplyr::bind_rows(nodes, spacers) %>%
     dplyr::group_by(.data$ScenarioKey, .data$X) %>%
     dplyr::arrange(.data$Order, .by_group = TRUE) %>%
     dplyr::mutate(
-      # Final-use blocks are contiguous so their displayed heights preserve the balance.
-      NodeGap = dplyr::if_else(.data$X == 4, 0, 1.2),
+      NodeGap = dplyr::if_else(contiguous_conversion | .data$X == 4, 0, 1.2),
       YMin = cumsum(dplyr::lag(.data$NodeValue, default = 0)) +
         (dplyr::row_number() - 1) * .data$NodeGap,
       YMax = .data$YMin + .data$NodeValue
@@ -284,6 +292,7 @@ make_fig2_d <- function(data, primary_2050) {
     # Put direct H2 use at the bottom of the production node, matching Use.
     dplyr::arrange(
       !(.data$Source == "H2 production" & .data$Target == "Direct H2 use"),
+      contiguous_conversion & .data$Source == "H2 production" & .data$TargetX == 2,
       .data$TargetX, .data$TargetOrder, .by_group = TRUE
     ) %>%
     dplyr::mutate(SourceOffset = cumsum(dplyr::lag(.data$Value, default = 0))) %>%
@@ -299,22 +308,32 @@ make_fig2_d <- function(data, primary_2050) {
       TargetTop = .data$TargetBottom + .data$Value,
       LinkId = dplyr::row_number()
     )
+  plot_x <- function(x) ifelse(x == 2, conversion_x, x)
+  node_width <- 0.12
   ribbon_data <- dplyr::bind_rows(lapply(seq_len(nrow(link_layout)), function(i) {
     z <- link_layout[i, ]
-    tt <- seq(0, 1, length.out = 25)
+    source_x <- plot_x(z$SourceX)
+    target_x <- plot_x(z$TargetX)
+    bend_start <- source_x
+    if (contiguous_conversion) {
+      source_x <- source_x + node_width
+      target_x <- target_x - node_width
+      bend_start <- source_x
+      if (z$SourceX == 1 && z$TargetX > 2) bend_start <- conversion_x + node_width
+    }
+    ribbon_x <- sort(unique(c(seq(source_x, target_x, length.out = 25), bend_start)))
+    tt <- pmax(0, (ribbon_x - bend_start) / (target_x - bend_start))
     smooth <- 3 * tt^2 - 2 * tt^3
     tibble::tibble(
       ScenarioKey = z$ScenarioKey,
       LinkId = z$LinkId,
       Category = z$Category,
-      x = c(z$SourceX + (z$TargetX - z$SourceX) * tt,
-            rev(z$SourceX + (z$TargetX - z$SourceX) * tt)),
+      x = c(ribbon_x, rev(ribbon_x)),
       y = c(z$SourceTop + (z$TargetTop - z$SourceTop) * smooth,
             rev(z$SourceBottom + (z$TargetBottom - z$SourceBottom) * smooth))
     )
   }))
   y_max <- max(nodes$YMax, na.rm = TRUE) * 1.04
-  node_width <- 0.12
   flow_colors <- c(FIG2_FLOW_COLORS, "Cracked H2" = "#D73027")
   p <- ggplot2::ggplot() +
     ggplot2::geom_polygon(
@@ -330,15 +349,15 @@ make_fig2_d <- function(data, primary_2050) {
     ggplot2::geom_rect(
       data = nodes %>% dplyr::filter(.data$DrawNode),
       ggplot2::aes(
-        xmin = .data$X - node_width, xmax = .data$X + node_width,
+        xmin = plot_x(.data$X) - node_width, xmax = plot_x(.data$X) + node_width,
         ymin = .data$YMin, ymax = .data$YMax, fill = .data$NodeCategory
       ),
-      color = "white", linewidth = 0.15
+      color = if (contiguous_conversion) NA else "white", linewidth = 0.15
     ) +
     ggplot2::geom_text(
       data = nodes %>% dplyr::filter(.data$NodeValue > flow_tolerance),
       ggplot2::aes(
-        x = .data$X, y = (.data$YMin + .data$YMax) / 2,
+        x = plot_x(.data$X), y = (.data$YMin + .data$YMax) / 2,
         label = .data$NodeLabel, hjust = .data$LabelHjust
       ),
       size = 2.3, lineheight = 0.9, check_overlap = TRUE

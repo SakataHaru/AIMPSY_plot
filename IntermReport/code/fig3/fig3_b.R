@@ -2,7 +2,8 @@
 
 make_fig3_b <- function(data, primary_2050, geodata, scenario,
                         node_threshold = 0.1, h2_threshold = 0.01,
-                        nh3_threshold = 0.01, syf_threshold = 0.01) {
+                        nh3_threshold = 0.01, syf_threshold = 0.01,
+                        allocation_only = FALSE) {
   assert_panel_data(data)
   assert_primary_data(primary_2050)
   assert_variables_present(data$psm_iamc, "Sec_Ene_Hyd", "Fig. 3-b PSM IAMC data")
@@ -71,6 +72,7 @@ make_fig3_b <- function(data, primary_2050, geodata, scenario,
   active_regions <- node_totals %>% dplyr::filter(.data$Total >= node_threshold)
   max_total <- max(node_totals$Total, na.rm = TRUE)
   node_values <- node_values %>% dplyr::inner_join(active_regions, by = "Region")
+  if (allocation_only) return(node_values)
   max_radius_mm <- 6.2
   size_legend <- fig3_size_legend(
     max_value = max_total, max_radius = max_radius_mm,

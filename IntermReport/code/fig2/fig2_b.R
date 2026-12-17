@@ -1,6 +1,6 @@
 # FIGURE 2B PANEL --------------------------------------------------------------
 
-make_fig2_b <- function(primary_2050) {
+make_fig2_b <- function(primary_2050, include_within_r31 = FALSE) {
   assert_primary_data(primary_2050)
   scenario_lookup <- primary_scenario_crosswalk(primary_2050)
 
@@ -15,8 +15,15 @@ make_fig2_b <- function(primary_2050) {
         paste(.data$Node0, .data$Node1, sep = "__"),
         paste(.data$Node1, .data$Node0, sep = "__")
       )
-    ) %>%
-    dplyr::filter(!is.na(.data$Region0), !is.na(.data$Region1), .data$Region0 != .data$Region1)
+    )
+  if (include_within_r31) {
+    capacity <- dplyr::filter(capacity, .data$Node0 != .data$Node1)
+    if (anyNA(capacity$Region0) || anyNA(capacity$Region1)) {
+      stop("Fig. 2-b could not assign one or more AC link endpoints to R31 regions.")
+    }
+  } else {
+    capacity <- dplyr::filter(capacity, !is.na(.data$Region0), !is.na(.data$Region1), .data$Region0 != .data$Region1)
+  }
 
   duplicate_check <- capacity %>%
     dplyr::group_by(.data$Scenario, .data$PhysicalLink) %>%
@@ -32,15 +39,17 @@ make_fig2_b <- function(primary_2050) {
     stop("Fig. 2-b found directional records with different capacities for one physical AC link.")
   }
 
-  plot_data <- capacity %>%
+  physical_capacity <- capacity %>%
     dplyr::group_by(.data$Scenario, .data$PhysicalLink) %>%
-    dplyr::summarise(CapacityGW = max(.data$Value), .groups = "drop") %>%
+    dplyr::summarise(CapacityGW = max(.data$Value),
+                     AcrossR31 = dplyr::first(.data$Region0 != .data$Region1), .groups = "drop")
+  plot_data <- physical_capacity %>%
     dplyr::group_by(.data$Scenario) %>%
     dplyr::summarise(CapacityTW = sum(.data$CapacityGW) / 1000, .groups = "drop") %>%
     dplyr::inner_join(scenario_lookup, by = "Scenario")
 
   if (nrow(plot_data) != nrow(scenario_lookup)) {
-    stop("Fig. 2-b lacks interregional AC capacity for one or more scenarios.")
+    stop("Fig. 2-b lacks AC capacity in the selected network scope for one or more scenarios.")
   }
 
   p <- ggplot2::ggplot(
@@ -67,5 +76,6 @@ make_fig2_b <- function(primary_2050) {
 
   attr(p, "fig2_b_data") <- plot_data
   attr(p, "fig2_b_duplicate_check") <- duplicate_check
+  attr(p, "fig2_b_physical_capacity") <- physical_capacity
   p
 }

@@ -1,6 +1,6 @@
 # FIGURE 1D PANEL --------------------------------------------------------------
 
-make_fig1_d <- function(data) {
+make_fig1_d <- function(data, include_losses = TRUE) {
   assert_panel_data(data)
 
   scenario_lookup <- scenario_crosswalk(data)
@@ -27,15 +27,14 @@ make_fig1_d <- function(data) {
     "Sec_Ene_Ele_Sto_Los", "Storage loss", "springgreen2", -1,
     "Sec_Ene_Ele_Tra_Los", "Transmission loss", "seashell3", -1
   )
-  electricity_spec <- dplyr::bind_rows(generation_spec, loss_spec)
+  electricity_spec <- if (include_losses) dplyr::bind_rows(generation_spec, loss_spec) else generation_spec
+  required <- c("Sec_Ene_Ele_Solar", "Sec_Ene_Ele_Win", "Sec_Ene_Ele_Hyp",
+                "Sec_Ene_Ele_Nuc", "Sec_Ene_Ele_Bio", "Sec_Ene_Ele_Gas")
+  if (include_losses) required <- c(required, loss_spec$Variable)
 
   assert_variables_present(
     data$psm_iamc,
-    c(
-      "Sec_Ene_Ele_Solar", "Sec_Ene_Ele_Win", "Sec_Ene_Ele_Hyp",
-      "Sec_Ene_Ele_Nuc", "Sec_Ene_Ele_Bio", "Sec_Ene_Ele_Gas",
-      "Sec_Ene_Ele_Cur", "Sec_Ene_Ele_Sto_Los", "Sec_Ene_Ele_Tra_Los"
-    ),
+    required,
     "Fig. 1-d PSM input"
   )
   # iamc_gdx is sparse: variables that are zero for the entire run are absent.
